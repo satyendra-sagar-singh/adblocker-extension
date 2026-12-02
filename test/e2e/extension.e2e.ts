@@ -343,17 +343,21 @@ describe('extension end-to-end', { timeout: 180000 }, () => {
       w.__stats = { debug_info: 'CSI' }
       player.classList.add('ad-showing')
       await new Promise(resolve => setTimeout(resolve, 900))
-      const duringAd = { muted: video.muted, rate: video.playbackRate, skipClicked }
+      const duringAd = { muted: video.muted, rate: video.playbackRate, skipClicked, plays: w.__plays as number }
+      // YouTube sometimes leaves the content paused once a skipped ad ends.
+      w.__playerState = 2
       player.classList.remove('ad-showing')
       skip.remove()
       await new Promise(resolve => setTimeout(resolve, 900))
-      return { duringAd, afterAd: { muted: video.muted, rate: video.playbackRate } }
+      return { duringAd, afterAd: { muted: video.muted, rate: video.playbackRate, plays: w.__plays as number, state: w.__playerState as number } }
     })
     assert.equal(clientAd.duringAd.skipClicked, true, 'skip button clicked')
     assert.equal(clientAd.duringAd.muted, true, 'muted during ad')
     assert.equal(clientAd.duringAd.rate, 16, 'unknown-duration ad fast-forwarded')
+    assert.equal(clientAd.duringAd.plays, 0, 'no play() while the ad is showing')
     assert.equal(clientAd.afterAd.muted, false, 'mute restored after ad')
     assert.equal(clientAd.afterAd.rate, 1, 'playback rate restored after ad')
+    assert.equal(clientAd.afterAd.state, 1, 'content resumed after the skipped ad')
 
     const stitchedAd = await page.evaluate(async () => {
       const w = window as unknown as Record<string, any>
@@ -370,16 +374,27 @@ describe('extension end-to-end', { timeout: 180000 }, () => {
     assert.ok(stitchedAd.seeks.includes(20), `server-side ad skipped via player.seekTo, got ${JSON.stringify(stitchedAd.seeks)}`)
 
     const dialog = await page.evaluate(async () => {
+      const w = window as unknown as Record<string, any>
+      const plays = w.__plays as number
       const shell = document.createElement('tp-yt-paper-dialog')
       shell.id = 'enforcement-shell'
       shell.appendChild(document.createElement('ytd-enforcement-message-view-model'))
       document.body.appendChild(shell)
       document.body.appendChild(document.createElement('tp-yt-iron-overlay-backdrop'))
-      await new Promise(resolve => setTimeout(resolve, 600))
-      return { shellPresent: Boolean(document.getElementById('enforcement-shell')), backdropPresent: Boolean(document.querySelector('tp-yt-iron-overlay-backdrop')) }
+      // YouTube pauses the brand-new video (still at 0:00) shortly after the dialog opens.
+      setTimeout(() => { w.__playerState = 2 }, 150)
+      await new Promise(resolve => setTimeout(resolve, 1200))
+      return {
+        shellPresent: Boolean(document.getElementById('enforcement-shell')),
+        backdropPresent: Boolean(document.querySelector('tp-yt-iron-overlay-backdrop')),
+        resumed: (w.__plays as number) > plays,
+        state: w.__playerState as number,
+      }
     })
     assert.equal(dialog.shellPresent, false, 'enforcement dialog removed')
     assert.equal(dialog.backdropPresent, false, 'dialog backdrop removed')
+    assert.equal(dialog.resumed, true, 'playback resumed after the dialog was removed')
+    assert.equal(dialog.state, 1, 'player left playing even though YouTube paused it after removal')
     await page.close()
 
     const worker = await getServiceWorker()
@@ -427,12 +442,57 @@ describe('extension end-to-end', { timeout: 180000 }, () => {
     })
     assert.equal('isInlinePlaybackNoAd' in result.before.playbackContext.contentPlaybackContext, false, 'requests untouched before a wall')
     assert.deepEqual(result.firstLoads, [['wall1', 7]], 'video reloaded once at the saved position')
-    assert.equal(result.afterFirst.playbackContext.contentPlaybackContext.isInlinePlaybackNoAd, true, 'first recovery shape applied')
+    assert.equal(result.afterFirst.context.client.clientScreen, 'CHANNEL', 'first recovery shape applied')
     assert.equal(result.afterFirst.playbackContext.contentPlaybackContext.referer.endsWith('#reloadxhr'), true)
     assert.equal(result.loadsWhileInFlight.length, 1, 'no retry while the reload is in flight')
     assert.equal(result.secondLoads.length, 2, 'second attempt once the reload came back walled')
-    assert.equal(result.afterSecond.context.client.clientScreen, 'CHANNEL', 'second recovery shape applied')
+    assert.equal(result.afterSecond.params, 'oAEBogYBLg', 'second recovery shape applied')
     assert.equal(result.finalLoads.length, 2, 'no reloads once playable')
+    await page.close()
+  })
+
+  it('recovers from the silent wall (a stream that never starts) and starts an unstarted player', async () => {
+    const page = await openPage(`https://www.youtube.com:${PORT}/watch?v=fixture`)
+    const stall = await page.evaluate(async () => {
+      const w = window as unknown as Record<string, any>
+      w.__loads = []
+      w.__playerResponse = { playabilityStatus: { status: 'OK' }, videoDetails: { videoId: 'stall1' }, playerConfig: { playbackStartConfig: { startSeconds: 3 } } }
+      w.__playerState = 3
+      w.__stateObject = { isBuffering: true }
+      w.__stats = { debug_info: 'CSI', buffer_health_seconds: '0.00 s', resolution: '0x0' }
+      // A normal start also looks stalled for a moment: nothing may happen this early.
+      await new Promise(resolve => setTimeout(resolve, 2000))
+      const earlyLoads = [...w.__loads]
+      await new Promise(resolve => setTimeout(resolve, 3500))
+      const loads = [...w.__loads]
+      // The reload started the stream: no further reloads.
+      w.__stateObject = { isBuffering: false }
+      w.__stats = { debug_info: 'CSI', buffer_health_seconds: '4.10 s', resolution: '1280x720 / 1280x720' }
+      w.__playerState = 1
+      await new Promise(resolve => setTimeout(resolve, 5000))
+      return { earlyLoads, loads, finalLoads: [...w.__loads] }
+    })
+    assert.deepEqual(stall.earlyLoads, [], 'a brief buffering start is left alone')
+    assert.deepEqual(stall.loads, [['stall1', 3]], 'stalled video reloaded once at the saved position')
+    assert.deepEqual(stall.finalLoads, [['stall1', 3]], 'no reloads once the stream plays')
+
+    const idle = await page.evaluate(async () => {
+      const w = window as unknown as Record<string, any>
+      w.__playerResponse = { playabilityStatus: { status: 'OK' }, videoDetails: { videoId: 'idle1' } }
+      w.__plays = 0
+      w.__playerState = -1
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      const earlyPlays = w.__plays as number
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      const plays = w.__plays as number
+      // Pretend the user paused right after: an explicit pause is never overridden.
+      w.__playerState = 2
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      return { earlyPlays, plays, finalPlays: w.__plays as number }
+    })
+    assert.equal(idle.earlyPlays, 0, 'an unstarted player gets a few seconds to start on its own')
+    assert.equal(idle.plays, 1, 'unstarted player started once')
+    assert.equal(idle.finalPlays, 1, 'a paused player is left alone')
     await page.close()
   })
 

@@ -1,13 +1,14 @@
 /**
  * Reshapes outbound /youtubei/v1/player request bodies so YouTube returns a response
- * without ads or an enforcement wall. The shapes are the ones uBlock Origin and AdGuard
- * rotate through (clientScreen CHANNEL / ADUNIT, params 8AUB / YAHI / eAFgAQ, in-stream
- * ad context, inline-playback-no-ad). Nothing is changed until a wall has been seen.
+ * without ads or an enforcement wall. The ladder is the one uBlock Origin's quick-fixes
+ * currently walk (clientScreen CHANNEL, params oAEBogYBLg, params eAFgAQ); the older
+ * shapes (ADUNIT, 8AUB, YAHI, in-stream ad context, inline-playback-no-ad) are kept as
+ * named shapes but are no longer tried. Nothing is changed until a wall has been seen.
  */
 
-export type RequestMode = 'none' | 'inline' | 'channel' | 'lactmilli' | 'yahi' | 'instream' | 'eafg' | 'adunit'
+export type RequestMode = 'none' | 'inline' | 'channel' | 'lactmilli' | 'yahi' | 'instream' | 'eafg' | 'adunit' | 'oaeb'
 
-export const RECOVERY_MODES: readonly RequestMode[] = ['inline', 'channel', 'lactmilli', 'yahi', 'instream', 'eafg', 'adunit']
+export const RECOVERY_MODES: readonly RequestMode[] = ['channel', 'oaeb', 'eafg']
 
 const RELOAD_MARKER = '#reloadxhr'
 
@@ -58,6 +59,9 @@ export function shapePlayerRequest<T>(body: T, mode: RequestMode, now: number): 
       break
     case 'yahi':
       request.params = 'YAHI'
+      break
+    case 'oaeb':
+      request.params = 'oAEBogYBLg'
       break
     case 'eafg':
       request.params = 'eAFgAQ'

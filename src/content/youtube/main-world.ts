@@ -26,18 +26,21 @@ function main(): void {
   installAntiDetection()
   installRequestShaping(() => state.mode)
 
-  listen<ToMainMessage>(EVENT_TO_MAIN, message => {
-    if (message.type === 'settings') state.settings = message.settings
-  })
-
-  createPlayerController({
+  const controller = createPlayerController({
     getSettings: () => state.settings,
     getMode: () => state.mode,
     setMode: mode => {
       state.mode = mode
     },
     onAdSkipped: () => send({ type: 'stat', stat: 'youtubeAdsSkipped', delta: 1 }),
-  }).start()
+  })
+
+  listen<ToMainMessage>(EVENT_TO_MAIN, message => {
+    if (message.type === 'settings') state.settings = message.settings
+    else if (message.type === 'resume-playback') controller.resumePlayback()
+  })
+
+  controller.start()
 
   send({ type: 'ready' })
 }

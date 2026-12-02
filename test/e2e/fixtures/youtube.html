@@ -52,6 +52,13 @@
       player.getProgressState = function () { return window.__progress; };
       player.seekTo = function (seconds) { window.__seekTo.push(seconds); };
       player.loadVideoById = function (id, start) { window.__loads.push([id, start]); };
+      // YT.PlayerState: -1 unstarted, 1 playing, 2 paused. playVideo() records each call.
+      window.__playerState = 1;
+      window.__plays = 0;
+      player.getPlayerState = function () { return window.__playerState; };
+      window.__stateObject = { isBuffering: false };
+      player.getPlayerStateObject = function () { return window.__stateObject; };
+      player.playVideo = function () { window.__plays += 1; window.__playerState = 1; };
     </script>
     <script>window.__bypassRan = true; /* marker: window,"fetch" */</script>
   </body>
