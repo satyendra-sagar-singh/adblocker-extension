@@ -4,8 +4,11 @@ import {
   getStartSeconds,
   getVideoId,
   isEnforcementWall,
+  isPlaybackStalled,
   isPremiumUser,
   isSsapAdPlaying,
+  isStartupStall,
+  PLAYER_STATE,
   readProgressState,
   shouldSeekPastSsapAd,
 } from '../../src/content/youtube/player-state.ts'
@@ -138,6 +141,7 @@ describe('request shaping', () => {
     assert.equal(shapePlayerRequest(body(), 'lactmilli', 1).params, '8AUB')
     assert.equal(shapePlayerRequest(body(), 'yahi', 1).params, 'YAHI')
     assert.equal(shapePlayerRequest(body(), 'eafg', 1).params, 'eAFgAQ')
+    assert.equal(shapePlayerRequest(body(), 'oaeb', 1).params, 'oAEBogYBLg')
     assert.deepEqual(shapePlayerRequest(body(), 'instream', 1).playbackContext.adPlaybackContext, { adType: 'AD_TYPE_INSTREAM' })
   })
 
@@ -161,6 +165,10 @@ describe('request shaping', () => {
     assert.deepEqual(seen, [...RECOVERY_MODES])
   })
 
+  it('tries the shapes uBlock Origin currently rotates through, in its order', () => {
+    assert.deepEqual([...RECOVERY_MODES], ['channel', 'oaeb', 'eafg'])
+  })
+
   it('hooks JSON.stringify so outbound bodies are reshaped only while a mode is active', () => {
     const nativeStringify = JSON.stringify
     let mode: 'none' | 'inline' = 'none'
@@ -176,5 +184,48 @@ describe('request shaping', () => {
     } finally {
       Object.defineProperty(JSON, 'stringify', { value: nativeStringify, writable: true, configurable: true })
     }
+  })
+})
+
+describe('isPlaybackStalled', () => {
+  const video = (paused: boolean, ended = false) => ({ paused, ended })
+
+  it('treats paused, unstarted and cued players as idle', () => {
+    assert.equal(isPlaybackStalled(PLAYER_STATE.PAUSED, video(true)), true)
+    assert.equal(isPlaybackStalled(PLAYER_STATE.UNSTARTED, video(true)), true)
+    assert.equal(isPlaybackStalled(PLAYER_STATE.CUED, video(true)), true)
+  })
+
+  it('leaves playing, buffering and ended players alone', () => {
+    assert.equal(isPlaybackStalled(PLAYER_STATE.PLAYING, video(false)), false)
+    assert.equal(isPlaybackStalled(PLAYER_STATE.BUFFERING, video(true)), false)
+    assert.equal(isPlaybackStalled(PLAYER_STATE.ENDED, video(true, true)), false)
+  })
+
+  it('falls back to the media element when the API reports nothing usable', () => {
+    assert.equal(isPlaybackStalled(undefined, video(true)), true)
+    assert.equal(isPlaybackStalled(null, video(false)), false)
+    assert.equal(isPlaybackStalled('2', video(true, true)), false)
+    assert.equal(isPlaybackStalled(undefined, null), false)
+  })
+})
+
+describe('isStartupStall', () => {
+  const stalledStats = { buffer_health_seconds: '0.00 s', resolution: '0x0', debug_info: 'CSI' }
+
+  it('recognises buffering with an empty buffer and no decoded frame', () => {
+    assert.equal(isStartupStall({ isBuffering: true }, stalledStats), true)
+  })
+
+  it('is false once anything is buffered or decoded, or when not buffering', () => {
+    assert.equal(isStartupStall({ isBuffering: true }, { ...stalledStats, buffer_health_seconds: '1.20 s' }), false)
+    assert.equal(isStartupStall({ isBuffering: true }, { ...stalledStats, resolution: '1920x1080 / 1920x1080' }), false)
+    assert.equal(isStartupStall({ isBuffering: false }, stalledStats), false)
+  })
+
+  it('is false when the API returns nothing usable', () => {
+    assert.equal(isStartupStall(undefined, stalledStats), false)
+    assert.equal(isStartupStall({ isBuffering: true }, undefined), false)
+    assert.equal(isStartupStall(null, null), false)
   })
 })

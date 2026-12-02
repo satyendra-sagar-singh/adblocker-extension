@@ -18,6 +18,7 @@ import {
 } from './config.ts'
 
 let settings: YouTubeSettings = DEFAULT_SETTINGS.youtube
+let mainWorldReady = false
 
 function querySafe<T extends Element>(root: ParentNode, selector: string): T | null {
   try {
@@ -74,14 +75,24 @@ function handleMutation(mutation: MutationRecord): void {
   }
 }
 
+/**
+ * YouTube pauses the player when the enforcement dialog opens, usually right as a video
+ * starts (so at time zero). The MAIN world owns the player API and retries play for a
+ * moment, since the pause can land after the dialog has been removed.
+ */
 function resumePlayback(): void {
+  if (mainWorldReady) {
+    const message: ToMainMessage = { type: 'resume-playback' }
+    emit(EVENT_TO_MAIN, message)
+    return
+  }
   for (const playerSelector of PLAYER_SELECTORS) {
     const player = querySafe<HTMLElement>(document, playerSelector)
     if (!player) continue
     for (const videoSelector of VIDEO_SELECTORS) {
       const video = querySafe<HTMLVideoElement>(player, videoSelector)
       if (!video) continue
-      if (video.paused && !video.ended && video.currentTime > 0) void video.play().catch(() => undefined)
+      if (video.paused && !video.ended) void video.play().catch(() => undefined)
       return
     }
   }
@@ -128,8 +139,12 @@ function observeDocument(): void {
 
 function listenToMainWorld(): void {
   listen<ToIsolatedMessage>(EVENT_TO_ISOLATED, message => {
-    if (message.type === 'ready') sendSettings()
-    else if (message.type === 'stat') reportStat(message.stat, message.delta)
+    if (message.type === 'ready') {
+      mainWorldReady = true
+      sendSettings()
+    } else if (message.type === 'stat') {
+      reportStat(message.stat, message.delta)
+    }
   })
 }
 

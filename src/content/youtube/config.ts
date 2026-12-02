@@ -108,11 +108,31 @@ export const FALLBACK_PLAYBACK_RATE = 16
 export const PLAYER_POLL_INTERVAL_MS = 500
 export const SKIP_CLICK_THROTTLE_MS = 300
 
+/**
+ * YouTube pauses the player when the enforcement dialog opens and can leave it paused
+ * after a skipped ad. The pause may land after the dialog is removed, so play is retried
+ * at these offsets for as long as the player is still idle.
+ */
+export const RESUME_ATTEMPT_DELAYS_MS = [0, 250, 750, 1500] as const
+
 /** Signature of the "ad blockers are not allowed" wall in playabilityStatus (uBO quick-fixes). */
 export const WALL_SUPPORT_URL = 'https://support.google.com/youtube/answer/3037019'
 export const WALL_PAGE_TYPE_TOKEN = 'WEB_PAGE_TYPE_UNKNOWN'
 export const WALL_RECOVERY_THROTTLE_MS = 1500
 export const SSAP_DEBUG_PREFIX = 'SSAP, AD'
+
+/**
+ * The silent wall (uBO quick-fixes): instead of an UNPLAYABLE response the player is
+ * handed a stream it never starts, reporting isBuffering with an empty buffer and a 0x0
+ * resolution. A normal start clears that state within a second or two; after this long
+ * it is treated as the wall and the video is reloaded with the next request shape.
+ */
+export const STALL_RECOVERY_DELAY_MS = 4000
+export const STALL_BUFFER_HEALTH = '0.00 s'
+export const STALL_RESOLUTION = '0x0'
+
+/** A watch-page player left unstarted (big play button) on a visible tab for this long is started. */
+export const IDLE_START_DELAY_MS = 3000
 
 /** The "ad blockers violate YouTube's Terms of Service" dialog, desktop and mobile. */
 export const ENFORCEMENT_SELECTORS = [

@@ -12,7 +12,10 @@ export type ToIsolatedMessage =
   | { type: 'ready' }
   | { type: 'stat'; stat: 'youtubeAdsSkipped' | 'responsesPruned'; delta: number }
 
-export type ToMainMessage = { type: 'settings'; settings: YouTubeSettings }
+export type ToMainMessage =
+  | { type: 'settings'; settings: YouTubeSettings }
+  /** The ISOLATED world removed a dialog that paused the player; start it again. */
+  | { type: 'resume-playback' }
 
 export function emit(eventName: string, payload: unknown): void {
   try {
